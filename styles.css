@@ -206,3 +206,8 @@ button:disabled { cursor: not-allowed; opacity: .48; box-shadow: none; }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* Keep iOS Safari from zooming the page when an input receives focus. */
+@media (max-width: 768px) {
+  input, select, .phone-row select { font-size: 16px; }
+}
