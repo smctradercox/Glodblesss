@@ -119,7 +119,18 @@ async function apiRequest(route, data) {
     credentials: 'same-origin',
     body: data ? JSON.stringify(data) : undefined
   });
-  const result = await response.json().catch(() => ({ error: 'فشل الاتصال بالخادم. أعد المحاولة.' }));
+  const result = await response.json().catch(() => ({
+    error: response.status === 429
+      ? 'محاولات كثيرة. انتظر قليلًا ثم أعد المحاولة.'
+      : 'تعذر الاتصال بالخادم. حدّث الصفحة ثم حاول مجددًا.'
+  }));
+  if (response.status === 429) {
+    const retryAfter = Number(response.headers.get('Retry-After'));
+    const seconds = Number(result.retryAfterSeconds || retryAfter);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      result.error = `محاولات كثيرة. حاول مجددًا بعد ${Math.ceil(seconds / 60)} دقيقة.`;
+    }
+  }
   if (!response.ok) {
     const error = new Error(result.error || 'تعذر إكمال الطلب');
     error.requiresVerification = Boolean(result.requiresVerification);
