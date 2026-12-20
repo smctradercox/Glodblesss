@@ -13,6 +13,8 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const hasDatabase = Boolean(process.env.DATABASE_URL);
 const pool = hasDatabase ? new Pool({ connectionString: process.env.DATABASE_URL, max: 3, connectionTimeoutMillis: 10000, idleTimeoutMillis: 20000 }) : null;
 const app = express();
+// Vercel terminates the client connection at its trusted reverse proxy.
+if (process.env.VERCEL === '1') app.set('trust proxy', 1);
 const port = Number(process.env.PORT || 3001);
 const sessionCookie = 'gb_session';
 const tronAddressPattern = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
@@ -44,7 +46,17 @@ app.use(express.static(root, { index: 'index.html', setHeaders(response, filePat
   if (filePath.endsWith('.html')) response.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
 } }));
 
-const otpLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
+const otpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler(request, response) {
+    const retryAfterSeconds = Math.max(1, Math.ceil(((request.rateLimit?.resetTime?.getTime() || Date.now() + 900000) - Date.now()) / 1000));
+    response.set('Retry-After', String(retryAfterSeconds));
+    response.status(429).json({ error: 'محاولات كثيرة. انتظر قليلًا ثم أعد المحاولة.', retryAfterSeconds });
+  }
+});
 const financialLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false });
 
 function normalizeEmail(value) {
