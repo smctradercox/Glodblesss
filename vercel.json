@@ -7,6 +7,16 @@
     "api/[...path].js": {
       "maxDuration": 30,
       "includeFiles": "schema.sql"
+    },
+    "api/index.js": {
+      "maxDuration": 30,
+      "includeFiles": "schema.sql"
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "/api"
+    }
+  ]
 }
