@@ -11,7 +11,7 @@ import pg from 'pg';
 const { Pool } = pg;
 const root = path.dirname(fileURLToPath(import.meta.url));
 const hasDatabase = Boolean(process.env.DATABASE_URL);
-const pool = hasDatabase ? new Pool({ connectionString: process.env.DATABASE_URL }) : null;
+const pool = hasDatabase ? new Pool({ connectionString: process.env.DATABASE_URL, max: 3, connectionTimeoutMillis: 10000, idleTimeoutMillis: 20000 }) : null;
 const app = express();
 const port = Number(process.env.PORT || 3001);
 const sessionCookie = 'gb_session';
@@ -120,12 +120,13 @@ async function requireUser(request, response, next) {
     if (!token) return response.status(401).json({ error: 'يجب تسجيل الدخول أولاً' });
     const tokenHash = hash(token, process.env.SESSION_SECRET);
     const result = await pool.query(
-      `SELECT users.id, users.email, users.invite_code, users.phone, users.email_verified
+      `SELECT users.id, users.email, users.invite_code, users.phone, users.email_verified, users.role, users.is_active
        FROM sessions JOIN users ON users.id = sessions.user_id
        WHERE sessions.token_hash = $1 AND sessions.expires_at > NOW()`,
       [tokenHash]
     );
     if (!result.rowCount) return response.status(401).json({ error: 'انتهت الجلسة، سجّل الدخول مجددًا' });
+    if (!result.rows[0].is_active) return response.status(403).json({ error: 'هذا الحساب موقوف. تواصل مع الإدارة.' });
     request.user = result.rows[0];
     next();
   } catch (error) {
@@ -226,15 +227,16 @@ app.post('/api/auth/login', requireDatabase, requireServices('SESSION_SECRET'), 
       return response.status(400).json({ error: 'أدخل رقم الهاتف الدولي وكلمة المرور ذات 8 أرقام' });
     }
     const result = await pool.query(
-      'SELECT id, email, phone, invite_code, password_hash FROM users WHERE phone = $1',
+      'SELECT id, email, phone, invite_code, password_hash, role, is_active FROM users WHERE phone = $1',
       [phone]
     );
     const user = result.rows[0];
     if (!user || !await verifyPassword(password, user.password_hash)) {
       return response.status(401).json({ error: 'رقم الهاتف أو كلمة المرور غير صحيحة' });
     }
+    if (!user.is_active) return response.status(403).json({ error: 'هذا الحساب موقوف. تواصل مع الإدارة.' });
     await createSession(user.id, response);
-    response.json({ user: { id: user.id, email: user.email, phone: user.phone, invite_code: user.invite_code } });
+    response.json({ user: { id: user.id, email: user.email, phone: user.phone, invite_code: user.invite_code, role: user.role } });
   } catch (error) {
     next(error);
   }
@@ -530,7 +532,8 @@ app.use((error, _request, response, _next) => {
   response.status(500).json({ error: 'حدث خطأ داخلي؛ لم يتم تنفيذ العملية' });
 });
 
-if (pool) {
+// Existing production databases are managed separately; never migrate on cold starts.
+if (pool && process.env.INIT_DATABASE_SCHEMA === '1') {
   try {
     await pool.query(await readFile(path.join(root, 'schema.sql'), 'utf8'));
   } catch (error) {
